@@ -30,11 +30,11 @@ namespace Plugin
         {
             try
             {
-
                 TcpClient = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
                 {
-                    ReceiveBufferSize = 50 * 1024,
-                    SendBufferSize = 50 * 1024,
+                    ReceiveBufferSize = 1024 * 1024,
+                    SendBufferSize = 1024 * 1024,
+                    NoDelay = true,
                 };
 
                 TcpClient.Connect(Plugin.Socket.RemoteEndPoint.ToString().Split(':')[0], Convert.ToInt32(Plugin.Socket.RemoteEndPoint.ToString().Split(':')[1]));
@@ -53,9 +53,8 @@ namespace Plugin
                     new Thread(() =>
                     {
                         Packet.IsOk = true;
-                        Packet.CaptureAndSend(30, 0);
-                    }).Start();
-
+                        Packet.CaptureAndSend(60, 0);
+                    }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
                 }
                 else
                 {
@@ -81,7 +80,6 @@ namespace Plugin
 
         public static void Disconnected()
         {
-
             try
             {
                 IsConnected = false;
@@ -93,7 +91,7 @@ namespace Plugin
             catch { }
         }
 
-        public static void ReadServertData(IAsyncResult ar) //Socket read/recevie
+        public static void ReadServertData(IAsyncResult ar)
         {
             try
             {
@@ -176,29 +174,24 @@ namespace Plugin
                     }
 
                     byte[] buffersize = BitConverter.GetBytes(msg.Length);
-                    TcpClient.Poll(-1, SelectMode.SelectWrite);
                     SslClient.Write(buffersize, 0, buffersize.Length);
 
                     if (msg.Length > 1000000) //1mb
                     {
-                        using (MemoryStream memoryStream = new MemoryStream(msg))
+                        int offset = 0;
+                        int chunkSize = 512 * 1024;
+                        while (offset < msg.Length)
                         {
-                            int read = 0;
-                            memoryStream.Position = 0;
-                            byte[] chunk = new byte[50 * 1000];
-                            while ((read = memoryStream.Read(chunk, 0, chunk.Length)) > 0)
-                            {
-                                TcpClient.Poll(-1, SelectMode.SelectWrite);
-                                SslClient.Write(chunk, 0, read);
-                            }
+                            int remaining = msg.Length - offset;
+                            int toWrite = Math.Min(remaining, chunkSize);
+                            SslClient.Write(msg, offset, toWrite);
+                            offset += toWrite;
                         }
                     }
                     else
                     {
                         SslClient.Write(msg, 0, msg.Length);
-                        SslClient.Flush();
                     }
-                    Debug.WriteLine("Plugin Packet Sent");
                 }
                 catch
                 {
@@ -215,6 +208,5 @@ namespace Plugin
             Send(msgpack.Encode2Bytes());
             GC.Collect();
         }
-
     }
 }

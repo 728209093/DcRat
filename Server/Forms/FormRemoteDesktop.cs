@@ -29,12 +29,14 @@ namespace Server.Forms
 
         public int FPS = 0;
         public Stopwatch sw = Stopwatch.StartNew();
-        public IUnsafeCodec decoder = new UnsafeStreamCodec(60);
+        public IUnsafeCodec decoder = new UnsafeStreamCodec(100);
+        public MfH264Decoder H264Decoder;
         public Size rdSize;
         private bool isMouse = false;
         private bool isKeyboard = false;
         public object syncPicbox = new object();
         private readonly List<Keys> _keysPressed;
+        private DateTime _lastMouseMove = DateTime.MinValue;
         public Image GetImage { get; set; }
         public FormRemoteDesktop()
         {
@@ -78,6 +80,11 @@ namespace Server.Forms
         {
             if (button1.Tag == (object)"play")
             {
+                if (Client == null || !Client.TcpClient.Connected)
+                {
+                    MessageBox.Show("等待客户端连接...", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 MsgPack msgpack = new MsgPack();
                 msgpack.ForcePathObject("Pac_ket").AsString = "remoteDesktop";
                 msgpack.ForcePathObject("Option").AsString = "capture";
@@ -97,10 +104,13 @@ namespace Server.Forms
                 button1.Tag = (object)"play";
                 try
                 {
-                    MsgPack msgpack = new MsgPack();
-                    msgpack.ForcePathObject("Pac_ket").AsString = "remoteDesktop";
-                    msgpack.ForcePathObject("Option").AsString = "stop";
-                    ThreadPool.QueueUserWorkItem(Client.Send, msgpack.Encode2Bytes());
+                    if (Client != null && Client.TcpClient != null && Client.TcpClient.Connected)
+                    {
+                        MsgPack msgpack = new MsgPack();
+                        msgpack.ForcePathObject("Pac_ket").AsString = "remoteDesktop";
+                        msgpack.ForcePathObject("Option").AsString = "stop";
+                        ThreadPool.QueueUserWorkItem(Client.Send, msgpack.Encode2Bytes());
+                    }
                 }
                 catch { }
                 numericUpDown1.Enabled = true;
@@ -222,6 +232,12 @@ namespace Server.Forms
             {
                 if (button1.Tag == (object)"stop" && pictureBox1.Image != null && pictureBox1.ContainsFocus && isMouse)
                 {
+                    // 限制鼠标移动发送频率，避免网络拥塞
+                    DateTime now = DateTime.UtcNow;
+                    if ((now - _lastMouseMove).TotalMilliseconds < 20)
+                        return;
+                    _lastMouseMove = now;
+
                     Point p = new Point(e.X * rdSize.Width / pictureBox1.Width, e.Y * rdSize.Height / pictureBox1.Height);
                     MsgPack msgpack = new MsgPack();
                     msgpack.ForcePathObject("Pac_ket").AsString = "remoteDesktop";
@@ -254,6 +270,8 @@ namespace Server.Forms
             try
             {
                 GetImage?.Dispose();
+                H264Decoder?.Dispose();
+                H264Decoder = null;
                 ThreadPool.QueueUserWorkItem((o) =>
                 {
                     Client?.Disconnected();

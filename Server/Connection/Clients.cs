@@ -40,6 +40,9 @@ namespace Server.Connection
         {
             SendSync = new object();
             TcpClient = socket;
+            TcpClient.NoDelay = true;
+            TcpClient.ReceiveBufferSize = 1024 * 1024;
+            TcpClient.SendBufferSize = 1024 * 1024;
             Ip = TcpClient.RemoteEndPoint.ToString().Split(':')[0];
             SslClient = new SslStream(new NetworkStream(TcpClient, true), false);
             SslClient.BeginAuthenticateAsServer(Settings.ServerCertificate, false, SslProtocols.Tls, false, EndAuthenticate, null);
@@ -214,35 +217,28 @@ namespace Server.Connection
                     if ((byte[])msg == null) return;
                     byte[] buffer = (byte[])msg;
                     byte[] buffersize = BitConverter.GetBytes(buffer.Length);
-                    TcpClient.Poll(-1, SelectMode.SelectWrite);
                     SslClient.Write(buffersize, 0, buffersize.Length);
 
                     if (buffer.Length > 1000000) //1mb
                     {
-                        Debug.WriteLine("send chunks");
-                        using (MemoryStream memoryStream = new MemoryStream(buffer))
+                        int offset = 0;
+                        int chunkSize = 512 * 1024;
+                        while (offset < buffer.Length)
                         {
-                            int read = 0;
-                            memoryStream.Position = 0;
-                            byte[] chunk = new byte[50 * 1000];
-                            while ((read = memoryStream.Read(chunk, 0, chunk.Length)) > 0)
-                            {
-                                TcpClient.Poll(-1, SelectMode.SelectWrite);
-                                SslClient.Write(chunk, 0, read);
-                                lock (Settings.LockReceivedSendValue)
-                                    Settings.SentValue += read;
-                            }
+                            int remaining = buffer.Length - offset;
+                            int toWrite = Math.Min(remaining, chunkSize);
+                            SslClient.Write(buffer, offset, toWrite);
+                            lock (Settings.LockReceivedSendValue)
+                                Settings.SentValue += toWrite;
+                            offset += toWrite;
                         }
                     }
                     else
                     {
-                        TcpClient.Poll(-1, SelectMode.SelectWrite);
                         SslClient.Write(buffer, 0, buffer.Length);
-                        SslClient.Flush();
                         lock (Settings.LockReceivedSendValue)
                             Settings.SentValue += buffer.Length;
                     }
-                    Debug.WriteLine("/// Server Sent " + buffer.Length.ToString() + " Bytes  ///");
                 }
                 catch
                 {

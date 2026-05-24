@@ -233,7 +233,7 @@
             this.numericUpDown1.TextAlign = System.Windows.Forms.HorizontalAlignment.Center;
             this.numericUpDown1.UpDownAlign = System.Windows.Forms.LeftRightAlignment.Left;
             this.numericUpDown1.Value = new decimal(new int[] {
-            30,
+            60,
             0,
             0,
             0});

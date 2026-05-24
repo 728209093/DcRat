@@ -67,7 +67,7 @@ namespace Plugin.StreamLibrary.UnsafeCodecs
             : base(ImageQuality)
         {
             this.ImageQuality = ImageQuality;
-            this.CheckBlock = new Size(50, 1);
+            this.CheckBlock = new Size(64, 16);
             this.UseJPEG = UseJPEG;
         }
 
@@ -184,7 +184,6 @@ namespace Plugin.StreamLibrary.UnsafeCodecs
                 {
                     var index = 0;
 
-                    //for (int y = ScanArea.Y; y != ScanArea.Height; )
                     for (int y = ScanArea.Y; y != ScanArea.Height; y += s.Height)
                     {
                         if (y == lasty)
@@ -194,12 +193,21 @@ namespace Plugin.StreamLibrary.UnsafeCodecs
 
                         cBlock = new Rectangle(ScanArea.X, y, ScanArea.Width, s.Height);
 
-                        //if (onCodeDebugScan != null)
-                        //    onCodeDebugScan(cBlock);
-
                         int offset = (y * Stride) + (ScanArea.X * PixelSize);
 
-                        if (NativeMethods.memcmp(encBuffer + offset, pScan0 + offset, (uint)Stride) != 0)
+                        // 比较块内所有行，避免残影
+                        bool blockChanged = false;
+                        for (int row = 0; row < s.Height; row++)
+                        {
+                            int rowOffset = ((y + row) * Stride) + (ScanArea.X * PixelSize);
+                            if (NativeMethods.memcmp(encBuffer + rowOffset, pScan0 + rowOffset, (uint)Stride) != 0)
+                            {
+                                blockChanged = true;
+                                break;
+                            }
+                        }
+
+                        if (blockChanged)
                         {
                             index = Blocks.Count - 1;
 

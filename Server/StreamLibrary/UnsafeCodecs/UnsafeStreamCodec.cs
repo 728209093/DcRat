@@ -26,6 +26,7 @@ namespace StreamLibrary.UnsafeCodecs
             get { return CodecOption.RequireSameSize; }
         }
 
+        public Size Resolution { get; private set; }
         public Size CheckBlock { get; private set; }
         private byte[] EncodeBuffer;
         private Bitmap decodedBitmap;
@@ -44,7 +45,7 @@ namespace StreamLibrary.UnsafeCodecs
         public UnsafeStreamCodec(int ImageQuality = 100, bool UseJPEG = true)
             : base(ImageQuality)
         {
-            this.CheckBlock = new Size(50, 1);
+            this.CheckBlock = new Size(64, 16);
             this.UseJPEG = UseJPEG;
         }
 
@@ -304,11 +305,16 @@ namespace StreamLibrary.UnsafeCodecs
                     temp = new byte[DataSize];
                     inStream.Read(temp, 0, temp.Length);
                     this.decodedBitmap = (Bitmap)Bitmap.FromStream(new MemoryStream(temp));
+                    Resolution = decodedBitmap.Size;
                     return decodedBitmap;
                 }
 
                 using (Graphics g = Graphics.FromImage(decodedBitmap))
                 {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighSpeed;
+                    g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighSpeed;
                     while (DataSize > 0)
                     {
                         byte[] tempData = new byte[4 * 5];
@@ -334,6 +340,7 @@ namespace StreamLibrary.UnsafeCodecs
                         DataSize -= UpdateLen + (4 * 5);
                     }
                 }
+                Resolution = decodedBitmap.Size;
                 return decodedBitmap;
             }
             catch { return null; }

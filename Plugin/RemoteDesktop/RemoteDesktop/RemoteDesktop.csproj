@@ -59,6 +59,8 @@
     <Compile Include="StreamLibrary\src\JpgCompression.cs" />
     <Compile Include="StreamLibrary\src\LzwCompression.cs" />
     <Compile Include="StreamLibrary\src\NativeMethods.cs" />
+    <Compile Include="StreamLibrary\src\DxgiCapture.cs" />
+    <Compile Include="StreamLibrary\src\MfH264Encoder.cs" />
     <Compile Include="StreamLibrary\UnsafeCodecs\UnsafeStreamCodec.cs" />
   </ItemGroup>
   <ItemGroup>

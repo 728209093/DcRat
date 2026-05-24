@@ -2,10 +2,13 @@
 using Server.Helper;
 using Server.MessagePack;
 using Server.Connection;
+using StreamLibrary;
+using StreamLibrary.UnsafeCodecs;
 using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace Server.Handle_Packet
@@ -16,48 +19,52 @@ namespace Server.Handle_Packet
         {
             try
             {
-                FormRemoteDesktop RD = (FormRemoteDesktop)Application.OpenForms["RemoteDesktop:" + unpack_msgpack.ForcePathObject("ID").AsString];
-                try
+                string id = unpack_msgpack.ForcePathObject("ID").AsString;
+                byte[] RdpStream = unpack_msgpack.ForcePathObject("Stream").GetAsBytes();
+                if (RdpStream == null || RdpStream.Length == 0) return;
+                int Screens = Convert.ToInt32(unpack_msgpack.ForcePathObject("Screens").GetAsInteger());
+
+                // 使用 BeginInvoke 异步切到 UI 线程（不阻塞当前线程）
+                Program.form1.BeginInvoke((MethodInvoker)(() =>
                 {
-                    if (RD != null)
+                    try
                     {
+                        FormRemoteDesktop RD = (FormRemoteDesktop)Application.OpenForms["RemoteDesktop:" + id];
+                        if (RD == null)
+                        {
+                            client.Disconnected();
+                            return;
+                        }
+
                         if (RD.Client == null)
                         {
                             RD.Client = client;
                             RD.labelWait.Visible = false;
                             RD.timer1.Start();
-                            byte[] RdpStream0 = unpack_msgpack.ForcePathObject("Stream").GetAsBytes();
-                            Bitmap decoded0 = RD.decoder.DecodeData(new MemoryStream(RdpStream0));
-                            RD.rdSize = decoded0.Size;
-                            int Screens = Convert.ToInt32(unpack_msgpack.ForcePathObject("Screens").GetAsInteger());
-                            RD.numericUpDown2.Maximum = Screens - 1;
+                            RD.numericUpDown2.Maximum = Math.Max(0, Screens - 1);
                         }
-                        byte[] RdpStream = unpack_msgpack.ForcePathObject("Stream").GetAsBytes();
-                        lock (RD.syncPicbox)
-                        {
-                            using (MemoryStream stream = new MemoryStream(RdpStream)){
-                                var StreamDecodeData = RD.decoder.DecodeData(stream);
-                                RD.GetImage = StreamDecodeData;
-                                RD.rdSize = StreamDecodeData.Size;
-                            }
 
-                            RD.pictureBox1.Image = RD.GetImage;
-                            RD.FPS++;
-                            if (RD.sw.ElapsedMilliseconds >= 1000)
+                        using (MemoryStream stream = new MemoryStream(RdpStream))
+                        {
+                            var decoded = RD.decoder.DecodeData(stream);
+                            if (decoded != null)
                             {
-                                RD.Text = "RemoteDesktop:" + client.ID + "    FPS:" + RD.FPS + "    Screen:" + RD.GetImage.Width + " x " + RD.GetImage.Height + "    Size:" + Methods.BytesToString(RdpStream.Length);
-                                RD.FPS = 0;
-                                RD.sw = Stopwatch.StartNew();
+                                RD.GetImage = decoded;
+                                RD.rdSize = decoded.Size;
+                                RD.pictureBox1.Image = decoded;
                             }
                         }
+
+                        RD.FPS++;
+                        if (RD.sw.ElapsedMilliseconds >= 1000)
+                        {
+                            RD.Text = "RemoteDesktop:" + client.ID + "    FPS:" + RD.FPS + "    Screen:" + RD.rdSize.Width + " x " + RD.rdSize.Height + "    Size:" + Methods.BytesToString(RdpStream.Length);
+                            RD.FPS = 0;
+                            RD.sw = Stopwatch.StartNew();
+                        }
                     }
-                    else
-                    {
-                        client.Disconnected();
-                        return;
-                    }
-                }
-                catch (Exception ex) { Debug.WriteLine(ex.Message); }
+                    catch { }
+                }));
             }
             catch { }
         }

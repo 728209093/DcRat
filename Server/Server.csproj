@@ -391,6 +391,7 @@
     <Compile Include="StreamLibrary\Enums.cs" />
     <Compile Include="StreamLibrary\IUnsafeCodec.cs" />
     <Compile Include="StreamLibrary\IVideoCodec.cs" />
+    <Compile Include="StreamLibrary\MfH264Decoder.cs" />
     <Compile Include="StreamLibrary\src\JpgCompression.cs" />
     <Compile Include="StreamLibrary\src\LzwCompression.cs" />
     <Compile Include="StreamLibrary\src\NativeMethods.cs" />

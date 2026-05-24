@@ -1,15 +1,13 @@
 ﻿using MessagePackLib.MessagePack;
 using Plugin.StreamLibrary;
+using Plugin.StreamLibrary.src;
 using Plugin.StreamLibrary.UnsafeCodecs;
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -18,6 +16,7 @@ namespace Plugin
     public static class Packet
     {
         public static bool IsOk { get; set; }
+
         public static void Read(object data)
         {
             MsgPack unpack_msgpack = new MsgPack();
@@ -32,14 +31,16 @@ namespace Plugin
                                 {
                                     if (IsOk == true) return;
                                     IsOk = true;
-                                    CaptureAndSend(Convert.ToInt32(unpack_msgpack.ForcePathObject("Quality").AsInteger), Convert.ToInt32(unpack_msgpack.ForcePathObject("Screen").AsInteger));
+                                    int quality = Convert.ToInt32(unpack_msgpack.ForcePathObject("Quality").AsInteger);
+                                    int screen = Convert.ToInt32(unpack_msgpack.ForcePathObject("Screen").AsInteger);
+                                    CaptureAndSend(quality, screen);
                                     break;
                                 }
 
                             case "mouseClick":
                                 {
-                                    //Point position = new Point((Int32)unpack_msgpack.ForcePathObject("X").AsInteger, (Int32)unpack_msgpack.ForcePathObject("Y").AsInteger);
-                                    //Cursor.Position = position;
+                                    Point pos = new Point((Int32)unpack_msgpack.ForcePathObject("X").AsInteger, (Int32)unpack_msgpack.ForcePathObject("Y").AsInteger);
+                                    Cursor.Position = pos;
                                     mouse_event((Int32)unpack_msgpack.ForcePathObject("Button").AsInteger, 0, 0, 0, 1);
                                     break;
                                 }
@@ -72,39 +73,77 @@ namespace Plugin
 
         public static void CaptureAndSend(int quality, int Scrn)
         {
-            Bitmap bmp = null;
+            Rectangle rect = Screen.AllScreens[Scrn].Bounds;
+            Bitmap bmp = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
+            Graphics graphics = Graphics.FromImage(bmp);
             BitmapData bmpData = null;
-            Rectangle rect;
-            Size size;
-            MsgPack msgpack;
             IUnsafeCodec unsafeCodec = new UnsafeStreamCodec(quality);
-            MemoryStream stream;
-            Thread.Sleep(1);
+            MemoryStream stream = new MemoryStream(512 * 1024);
+
+            int frameCount = 0;
+            const int KEYFRAME_INTERVAL = 60;
+            const int TARGET_FRAME_TIME_MS = 33; // ~30fps 上限
+            Stopwatch frameSw = new Stopwatch();
+
             while (IsOk && Connection.IsConnected)
             {
+                frameSw.Restart();
                 try
                 {
-                    bmp = GetScreen(Scrn);
-                    rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
-                    size = new Size(bmp.Width, bmp.Height);
-                    bmpData = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadWrite, bmp.PixelFormat);
-
-                    using (stream = new MemoryStream())
+                    // 定期强制全帧刷新
+                    frameCount++;
+                    if (frameCount >= KEYFRAME_INTERVAL)
                     {
-                        unsafeCodec.CodeImage(bmpData.Scan0, new Rectangle(0, 0, bmpData.Width, bmpData.Height), new Size(bmpData.Width, bmpData.Height), bmpData.PixelFormat, stream);
+                        frameCount = 0;
+                        unsafeCodec = new UnsafeStreamCodec(quality);
+                    }
 
-                        if (stream.Length > 0)
+                    // 抓屏（复用 Bitmap）
+                    graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, rect.Size, CopyPixelOperation.SourceCopy);
+
+                    // 绘制光标
+                    CURSORINFO pci;
+                    pci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                    if (GetCursorInfo(out pci))
+                    {
+                        if (pci.flags == CURSOR_SHOWING)
                         {
-                            msgpack = new MsgPack();
-                            msgpack.ForcePathObject("Pac_ket").AsString = "remoteDesktop";
-                            msgpack.ForcePathObject("ID").AsString = Connection.Hwid;
-                            msgpack.ForcePathObject("Stream").SetAsBytes(stream.ToArray());
-                            msgpack.ForcePathObject("Screens").AsInteger = Convert.ToInt32(Screen.AllScreens.Length);
-                            new Thread(() => { Connection.Send(msgpack.Encode2Bytes()); }).Start();
+                            DrawIcon(graphics.GetHdc(), pci.ptScreenPos.x - rect.Left, pci.ptScreenPos.y - rect.Top, pci.hCursor);
+                            graphics.ReleaseHdc();
                         }
                     }
+
+                    bmpData = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, bmp.PixelFormat);
+
+                    stream.Position = 0;
+                    stream.SetLength(0);
+
+                    unsafeCodec.CodeImage(bmpData.Scan0, new Rectangle(0, 0, bmpData.Width, bmpData.Height), new Size(bmpData.Width, bmpData.Height), bmpData.PixelFormat, stream);
+
                     bmp.UnlockBits(bmpData);
-                    bmp.Dispose();
+
+                    if (stream.Length > 0)
+                    {
+                        byte[] streamBuf = stream.GetBuffer();
+                        int streamLen = (int)stream.Length;
+
+                        MsgPack msgpack = new MsgPack();
+                        msgpack.ForcePathObject("Pac_ket").AsString = "remoteDesktop";
+                        msgpack.ForcePathObject("ID").AsString = Connection.Hwid;
+
+                        byte[] payload = new byte[streamLen];
+                        System.Buffer.BlockCopy(streamBuf, 0, payload, 0, streamLen);
+                        msgpack.ForcePathObject("Stream").SetAsBytes(payload);
+                        msgpack.ForcePathObject("Screens").AsInteger = Screen.AllScreens.Length;
+                        Connection.Send(msgpack.Encode2Bytes());
+                    }
+
+                    // 帧率限制 ~30fps
+                    int elapsed = (int)frameSw.ElapsedMilliseconds;
+                    if (elapsed < TARGET_FRAME_TIME_MS)
+                    {
+                        Thread.Sleep(TARGET_FRAME_TIME_MS - elapsed);
+                    }
                 }
                 catch
                 {
@@ -112,39 +151,11 @@ namespace Plugin
                     break;
                 }
             }
-            try
-            {
-                IsOk = false;
-                bmp?.UnlockBits(bmpData);
-                bmp?.Dispose();
-                GC.Collect();
-            }
-            catch { }
-        }
 
-        private static Bitmap GetScreen(int Scrn)
-        {
-            Rectangle rect = Screen.AllScreens[Scrn].Bounds;
-            try
-            {
-                Bitmap bmpScreenshot = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
-                using (Graphics graphics = Graphics.FromImage(bmpScreenshot))
-                {
-                    graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(bmpScreenshot.Width, bmpScreenshot.Height), CopyPixelOperation.SourceCopy);
-                    CURSORINFO pci;
-                    pci.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(CURSORINFO));
-                    if (GetCursorInfo(out pci))
-                    {
-                        if (pci.flags == CURSOR_SHOWING)
-                        {
-                            DrawIcon(graphics.GetHdc(), pci.ptScreenPos.x, pci.ptScreenPos.y, pci.hCursor);
-                            graphics.ReleaseHdc();
-                        }
-                    }
-                    return bmpScreenshot;
-                }
-            }
-            catch { return new Bitmap(rect.Width, rect.Height); }
+            IsOk = false;
+            graphics?.Dispose();
+            bmp?.Dispose();
+            stream?.Dispose();
         }
 
         [DllImport("user32.dll")]
@@ -175,6 +186,5 @@ namespace Plugin
         [DllImport("user32.dll")]
         static extern bool DrawIcon(IntPtr hDC, int X, int Y, IntPtr hIcon);
         const Int32 CURSOR_SHOWING = 0x00000001;
-
     }
 }

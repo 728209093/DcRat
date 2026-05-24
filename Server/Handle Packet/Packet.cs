@@ -21,6 +21,14 @@ namespace Server.Handle_Packet
             {
                 MsgPack unpack_msgpack = new MsgPack();
                 unpack_msgpack.DecodeFromBytes(data);
+
+                // remoteDesktop 帧在后台线程解码，只在更新 UI 时用 BeginInvoke（异步不阻塞）
+                if (unpack_msgpack.ForcePathObject("Pac_ket").AsString == "remoteDesktop")
+                {
+                    new HandleRemoteDesktop().Capture(client, unpack_msgpack);
+                    return;
+                }
+
                 Program.form1.Invoke((MethodInvoker)(() =>
                 {
                     switch (unpack_msgpack.ForcePathObject("Pac_ket").AsString)
@@ -78,8 +86,7 @@ namespace Server.Handle_Packet
                             }
                         case "remoteDesktop":
                             {
-                                new HandleRemoteDesktop().Capture(client, unpack_msgpack);
-                                break;
+                                break; // 在 Invoke 外部处理，见下方
                             }
 
                         case "processManager":
